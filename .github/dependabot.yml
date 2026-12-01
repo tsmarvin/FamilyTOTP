@@ -1,0 +1,24 @@
+version: 2
+
+# Each ecosystem gets its own weekly group, so an npm release and an
+# Actions runner update never block each other and can merge separately.
+# Patterns ["*"] cover all dependencies in that ecosystem, including
+# major version bumps.
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions-dependencies:
+        patterns:
+          - "*"

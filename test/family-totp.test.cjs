@@ -65,6 +65,111 @@ function noSecrets(result, ...secrets) {
   }
 }
 
+function noNamesOrSecrets(result, ...values) {
+  for (const value of values) {
+    assert.ok(!`${result.stdout}\n${result.stderr}`.includes(value), 'CLI output must not expose an entry name or key');
+  }
+}
+
+test('adding a member preserves legacy keys and produces an independent scannable enrollment', (t) => {
+  const f = fixture(t);
+  putKeys(f, { mom: momKey, dad: dadKey });
+  success(f.run('qr', 'mom'));
+  success(f.run('qr', 'dad'));
+  const momPng = fs.readFileSync(f.file('mom.png'));
+  const dadPng = fs.readFileSync(f.file('dad.png'));
+  const added = f.run('add', 'alice');
+  success(added);
+  const stored = keys(f);
+  assert.deepEqual(Object.keys(stored).sort(), ['alice', 'dad', 'mom']);
+  assert.equal(stored.mom, momKey);
+  assert.equal(stored.dad, dadKey);
+  assert.match(stored.alice, /^[A-Z2-7]{32}$/);
+  assert.equal(new Set(Object.values(stored)).size, 3);
+  noNamesOrSecrets(added, 'alice', momKey, dadKey, stored.alice);
+  const before = fs.readFileSync(f.file('keys.json'));
+  const qr = f.run('qr', 'alice');
+  success(qr);
+  checkUri(qrUri(f.file('alice.png')), 'Alice', stored.alice);
+  assert.deepEqual(fs.readFileSync(f.file('keys.json')), before);
+  assert.deepEqual(fs.readFileSync(f.file('mom.png')), momPng);
+  assert.deepEqual(fs.readFileSync(f.file('dad.png')), dadPng);
+  noNamesOrSecrets(qr, 'alice', momKey, dadKey, stored.alice);
+  const rotate = f.run('rotate', 'alice');
+  success(rotate);
+  const rotated = keys(f);
+  assert.equal(rotated.mom, momKey);
+  assert.equal(rotated.dad, dadKey);
+  assert.notEqual(rotated.alice, stored.alice);
+  assert.match(rotated.alice, /^[A-Z2-7]{32}$/);
+  assert.equal(new Set(Object.values(rotated)).size, 3);
+  assert.deepEqual(fs.readFileSync(f.file('mom.png')), momPng);
+  assert.deepEqual(fs.readFileSync(f.file('dad.png')), dadPng);
+  noNamesOrSecrets(rotate, 'alice', momKey, dadKey, stored.alice, rotated.alice);
+  const nextQr = f.run('qr', 'alice');
+  success(nextQr);
+  checkUri(qrUri(f.file('alice.png')), 'Alice', rotated.alice);
+  noNamesOrSecrets(nextQr, 'alice', momKey, dadKey, stored.alice, rotated.alice);
+});
+
+test('duplicate, unknown and unsafe names are refused without changing the store', (t) => {
+  const f = fixture(t);
+  putKeys(f, { mom: momKey, dad: dadKey });
+  const before = fs.readFileSync(f.file('keys.json'));
+  const attempts = [
+    ['add', 'mom'], ['qr', 'nobody'], ['rotate', 'nobody'],
+    ...['../escape', 'A', '1name', 'a.b', 'a/b', 'a\\\\b', 'a'.repeat(33), 'con', 'aux', 'com1', 'lpt9'].map((name) => ['add', name]),
+  ];
+  for (const [command, name] of attempts) {
+    const result = f.run(command, name);
+    assert.notEqual(result.status, 0, `${command} must refuse invalid or unavailable name`);
+    noNamesOrSecrets(result, ...(name.length >= 4 ? [name] : []), momKey, dadKey);
+    assert.deepEqual(fs.readFileSync(f.file('keys.json')), before);
+    assert.deepEqual(fs.readdirSync(path.join(f.dir, 'private')).sort(), ['keys.json']);
+  }
+});
+
+test('lock prevents add and rotation without changing keys; removing it permits both', (t) => {
+  const f = fixture(t);
+  putKeys(f, { mom: momKey, dad: dadKey });
+  const before = fs.readFileSync(f.file('keys.json'));
+  fs.writeFileSync(f.file('keys.lock'), 'held');
+  for (const [command, name] of [['add', 'alice'], ['rotate', 'mom']]) {
+    const result = f.run(command, name);
+    assert.notEqual(result.status, 0);
+    noNamesOrSecrets(result, 'alice', momKey, dadKey);
+    assert.deepEqual(fs.readFileSync(f.file('keys.json')), before);
+    assert.equal(fs.readFileSync(f.file('keys.lock'), 'utf8'), 'held');
+  }
+  fs.unlinkSync(f.file('keys.lock'));
+  success(f.run('add', 'alice'));
+  success(f.run('rotate', 'mom'));
+  assert.equal(fs.existsSync(f.file('keys.lock')), false);
+});
+
+test('duplicate secrets in any member are refused without leaking store contents', (t) => {
+  const f = fixture(t);
+  putKeys(f, { mom: momKey, dad: dadKey, alice: momKey });
+  const before = fs.readFileSync(f.file('keys.json'));
+  for (const args of [['qr', 'dad'], ['rotate', 'dad'], ['add', 'bob']]) {
+    const result = f.run(...args);
+    assert.notEqual(result.status, 0);
+    noNamesOrSecrets(result, 'alice', 'bob', momKey, dadKey);
+    assert.deepEqual(fs.readFileSync(f.file('keys.json')), before);
+    assert.deepEqual(fs.readdirSync(path.join(f.dir, 'private')).sort(), ['keys.json']);
+  }
+});
+
+test('new store and member files are owner-only on POSIX', { skip: process.platform === 'win32' }, (t) => {
+  const f = fixture(t);
+  success(f.run('init'));
+  success(f.run('add', 'alice'));
+  success(f.run('qr', 'alice'));
+  assert.equal(fs.statSync(path.join(f.dir, 'private')).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(f.file('keys.json')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(f.file('alice.png')).mode & 0o777, 0o600);
+});
+
 test('init creates independent keys and refuses to overwrite them', (t) => {
   const f = fixture(t);
   const first = f.run('init');

@@ -1,0 +1,107 @@
+name: Dependabot auto-merge
+
+# Runs the default-branch copy of this workflow after a "Tests" run finishes.
+# The trusted definition therefore cannot be replaced by a pull request.
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  automerge:
+    name: enable auto-merge
+    # Everything not matching this is reported as a skipped job, not a red one.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/tests.yml' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Gate on a matching Dependabot pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          TESTED_REF: ${{ github.event.workflow_run.head_branch }}
+          TESTED_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          TESTED_EVENT: ${{ github.event.workflow_run.event }}
+          TESTED_PATH: ${{ github.event.workflow_run.path }}
+        # Payload values arrive as environment variables and are only ever
+        # referenced as quoted shell variables, never interpolated into the
+        # script text. No checkout, no artifacts, no npm, no PR text as code.
+        run: |
+          set -euo pipefail
+
+          # Nothing merged, but also nothing red: these runs are simply not ours.
+          skip() { printf 'skip: %s\n' "$*" >&2; exit 0; }
+          fail() { printf 'fail-closed: %s\n' "$*" >&2; exit 1; }
+
+          [ "$TESTED_EVENT" = "pull_request" ] || skip "event '$TESTED_EVENT' is not pull_request"
+          [ "$TESTED_PATH" = ".github/workflows/tests.yml" ] || skip "run path '$TESTED_PATH' is not the tests workflow"
+          [ "$TESTED_REPO" = "$REPO" ] || skip "run head repo '$TESTED_REPO' is not '$REPO'"
+          # The run head SHA is the commit that was tested and cannot be
+          # rewritten afterwards. The pull request payload's head can already
+          # be newer, so it is never used in place of this SHA.
+          [ -n "$TESTED_SHA" ] || skip "run has no head sha"
+          [ -n "$TESTED_REF" ] || skip "run has no head branch"
+
+          DEFAULT_BRANCH=$(gh api "repos/$REPO" --jq .default_branch)
+          [ -n "$DEFAULT_BRANCH" ] || fail "could not read the default branch"
+
+          # REST pull list: .head.repo.full_name is unambiguous for same-repo
+          # vs fork, and .user.login identifies the author without name mapping.
+          # The lookup is scoped to the run's own head ref and base branch, then
+          # required to match the tested SHA exactly; an unscoped list is a
+          # single page of 100 and can omit the matching pull request.
+          OWNER=${REPO%%/*}
+          ELIGIBLE=$(gh api "repos/$REPO/pulls" --method GET \
+            -f state=open -f "head=$OWNER:$TESTED_REF" \
+            -f "base=$DEFAULT_BRANCH" -f per_page=100 \
+            | jq -c --arg sha "$TESTED_SHA" --arg repo "$REPO" \
+                --arg ref "$TESTED_REF" --arg base "$DEFAULT_BRANCH" '
+              [ .[]
+                | select(.state == "open")
+                | select(.head.sha == $sha)
+                | select(.head.ref == $ref)
+                | select(.draft == false)
+                | select(.head.repo.full_name == $repo)
+                | select(.base.ref == $base)
+                | select(.user.login == "dependabot[bot]")
+              ]')
+
+          COUNT=$(printf '%s' "$ELIGIBLE" | jq 'length')
+          case "$COUNT" in
+            0) skip "no open same-repo Dependabot pull request at $TESTED_SHA" ;;
+            1) ;;
+            *) fail "expected at most 1 eligible pull request, found $COUNT" ;;
+          esac
+
+          PR_NUMBER=$(printf '%s' "$ELIGIBLE" | jq -r '.[0].number')
+          PR_URL=$(printf '%s' "$ELIGIBLE" | jq -r '.[0].html_url')
+          printf 'selected %s (#%s)\n' "$PR_URL" "$PR_NUMBER"
+
+          # Re-read immediately before merging; a force-push or reopen between
+          # the list and the merge must not be able to slip through.
+          CURRENT=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          printf '%s' "$CURRENT" | jq -e \
+            --arg sha "$TESTED_SHA" --arg ref "$TESTED_REF" \
+            --arg repo "$REPO" --arg base "$DEFAULT_BRANCH" '
+            (.state == "open") and (.draft == false) and (.head.sha == $sha)
+            and (.head.ref == $ref) and (.base.ref == $base)
+            and (.head.repo.full_name == $repo)
+            and (.user.login == "dependabot[bot]")
+          ' >/dev/null || fail "pull request #$PR_NUMBER no longer matches the tested head"
+
+          # No --admin: branch protection and required checks stay in force.
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash \
+            --match-head-commit "$TESTED_SHA"
