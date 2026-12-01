@@ -160,6 +160,23 @@ test('duplicate secrets in any member are refused without leaking store contents
   }
 });
 
+for (const [command, name] of [['qr', 'charlie'], ['add', 'brenda'], ['rotate', 'charlie']]) {
+  test(`singleton-array secret is rejected by ${command} without exposing or changing files`, (t) => {
+    const f = fixture(t);
+    putKeys(f, { charlie: [momKey], daphne: dadKey });
+    const before = fs.readFileSync(f.file('keys.json'));
+    const existing = Buffer.from('existing QR artifact');
+    fs.writeFileSync(f.file('charlie.png'), existing);
+    const result = f.run(command, name);
+    assert.notEqual(result.status, 0, `${command} must reject a non-string secret`);
+    noNamesOrSecrets(result, 'charlie', 'daphne', 'brenda', momKey, dadKey);
+    assert.deepEqual(fs.readFileSync(f.file('keys.json')), before);
+    assert.deepEqual(fs.readFileSync(f.file('charlie.png')), existing);
+    assert.deepEqual(fs.readdirSync(path.join(f.dir, 'private')).sort(), ['charlie.png', 'keys.json']);
+    assert.deepEqual(fs.readdirSync(f.dir).sort(), ['private']);
+  });
+}
+
 test('new store and member files are owner-only on POSIX', { skip: process.platform === 'win32' }, (t) => {
   const f = fixture(t);
   success(f.run('init'));

@@ -31,14 +31,17 @@ A member name must be 1 to 32 lowercase ASCII letters, digits, `_` or `-`, start
 
 ## Quick start
 
-If you have already run `init`, skip to the command you need. Adding a member does not touch the existing store, so you do not need to run `init` again or re-enroll anyone.
+For a fresh install, run `init` once to create the store; afterward you do not run `init` again.
 
 ```
+node family-totp.js init
 node family-totp.js add alice
 node family-totp.js qr alice
 node family-totp.js rotate alice
 node family-totp.js qr alice
 ```
+
+If you already have `private/keys.json`, skip the `init` line and start at `add`: adding a member preserves each existing member's key, so your earlier enrollments keep working.
 
 - `add alice` enrolls a new member named Alice with a fresh key and leaves Mom's and Dad's keys unchanged.
 - `qr alice` renders `private/alice.png`. The command output does not print the member's name or the secret; it points you at the `private/` directory.
@@ -110,7 +113,7 @@ Dependabot keeps the npm and GitHub Actions dependencies current. Each ecosystem
 
 Security updates cannot join those groups: GitHub issues each one as its own pull request so it can reach you as fast as possible. To collect those into grouped pull requests as well, enable **Grouped security updates** in the repository's Dependabot settings if that suits your workflow.
 
-When a "Tests" run succeeds on a pull request from Dependabot, a second workflow (`.github/workflows/dependabot-automerge.yml`) enables auto-merge with squash merging for both the npm and the GitHub Actions group pull requests. The workflow uses only the built-in `GITHUB_TOKEN`, checks that the pull request author is Dependabot and that the tested commit is still the pull request head, and never bypasses branch protection.
+When a "Tests" run succeeds on a pull request from Dependabot, a second workflow (`.github/workflows/dependabot-automerge.yml`) enables auto-merge with squash merging for both the npm and the GitHub Actions group pull requests. Tests runs against the merge result GitHub produces for the pull request, so the suite exercises the code as it would land. The auto-merge workflow uses only the built-in `GITHUB_TOKEN`, checks that the pull request author is Dependabot and that the pull request head associated with the successful run still matches the pull request's current head, and never bypasses branch protection.
 
 ### Repository settings this workflow expects
 

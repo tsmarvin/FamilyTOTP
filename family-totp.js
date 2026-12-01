@@ -94,7 +94,13 @@ function canonicalize(raw) {
   would add nothing. The message never names the member: an entry name is
   file content and may itself be secret.
   */
-  const value = String(raw)
+  if (typeof raw !== 'string') {
+    throw new AppError(
+      `${KEYS_FILE} holds a key that is not a string ` +
+        '(expected 32 characters of A-Z and 2-7).'
+    );
+  }
+  const value = raw
     .replace(/[\s-]/g, '')
     .toUpperCase()
     .replace(/=+$/, '');
