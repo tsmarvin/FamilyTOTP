@@ -1,0 +1,20 @@
+{
+  "name": "family-totp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local TOTP enrollment helper for two independent family key stores (Mom, Dad).",
+  "license": "UNLICENSED",
+  "bin": {
+    "family-totp": "./family-totp.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0"
+  }
+}
